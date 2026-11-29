@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#c98b4a">
+<title>Circuit à Billes</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#c98b4a;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;
+    font-family:"Comic Sans MS","Chalkboard SE","Segoe UI Rounded","Segoe UI",system-ui,sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;
+    padding:calc(18px + env(safe-area-inset-top)) 20px 0;pointer-events:none;gap:10px}
+  .btns{display:flex;gap:10px}
+  button,a.btn{pointer-events:auto;width:58px;height:58px;border-radius:50%;border:none;background:rgba(255,255,255,.92);
+    box-shadow:0 4px 0 rgba(0,0,0,.15);font-size:28px;line-height:58px;padding:0;cursor:pointer;font-family:inherit;
+    text-align:center;text-decoration:none;display:inline-block}
+  button:active,a.btn:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.15)}
+  @media (max-width:520px){
+    #hud{padding-left:16px;padding-right:16px}
+    .btns{gap:6px} button,a.btn{width:44px;height:44px;line-height:44px;font-size:21px}
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="btns"><a class="btn" href="index.html" title="Choisir un jeu">🏠</a></div>
+  <div class="btns">
+    <button id="bJump" title="Faire sauter les billes (Espace)">🦘</button>
+    <button id="bAdd" title="Ajouter des billes">➕</button>
+    <button id="bNew" title="Recommencer">🔄</button>
+    <button id="bSound" title="Son">🔊</button>
+    <button id="bFull" title="Plein écran">⛶</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const bg = document.createElement('canvas'), bctx = bg.getContext('2d');
+
+const COLORS = [
+  {c:'#ff4b5c', l:'#ffc2c8', d:'#b0122a'},
+  {c:'#ff9f1c', l:'#ffe0b3', d:'#b35c00'},
+  {c:'#ffcc1a', l:'#fff4b8', d:'#b98100'},
+  {c:'#2fd06a', l:'#c2f7d4', d:'#0f7a36'},
+  {c:'#3b8cff', l:'#c4ddff', d:'#123f9e'},
+  {c:'#a25bff', l:'#e3ccff', d:'#5a1fae'},
+];
+const F = 14, MAXB = 30, START = 8;
+// gamme pentatonique (do ré mi sol la)
+const NOTES = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98, 1760];
+
+let W = 0, H = 0, DPR = 1, R = 22, TK = 12, G = 1800;
+let segs = [], bells = [], lift = null;
+let marbles = [], particles = [];
+const drags = new Map();
+let T = 0, nextId = 1, spawnQueue = 0, spawnT = 0, muted = false;
+try { muted = localStorage.getItem('billes_muted') === '1'; } catch(e) {}
+
+/* ---------------- Sons ---------------- */
+let AC = null, lastClick = 0, lastWood = 0;
+function audio() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) { return null; } }
+  if (AC.state === 'suspended') AC.resume();
+  return AC;
+}
+function tone(f, dur, type='sine', vol=.2, when=0, slideTo=0) {
+  if (muted || !AC || vol < .003) return;
+  try {
+  const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur + 0.02);
+  } catch(e) {}
+}
+const S = {
+  click(v) {
+    const now = performance.now(); if (now - lastClick < 30) return; lastClick = now;
+    const vol = Math.min(.2, v / 2500); if (vol < .015) return;
+    tone(2600 + Math.random()*1200, .05, 'sine', vol); tone(5200 + Math.random()*800, .03, 'sine', vol*.4);
+  },
+  wood(v) {
+    const now = performance.now(); if (now - lastWood < 40) return; lastWood = now;
+    const vol = Math.min(.18, v / 3000); if (vol < .012) return;
+    tone(260 + Math.random()*80, .07, 'triangle', vol); tone(900 + Math.random()*200, .03, 'sine', vol*.5);
+  },
+  xylo(f, v=1) { const vol = .2*v; tone(f, .6, 'sine', vol); tone(f*4, .12, 'sine', vol*.3); tone(f*2, .25, 'triangle', vol*.15); },
+  bell(f) { tone(f, 1.3, 'sine', .11); tone(f*2.76, .6, 'sine', .05); tone(f*5.4, .3, 'sine', .025); },
+  pick() { tone(520, .09, 'sine', .14, 0, 880); },
+  pop() { tone(420 + Math.random()*200, .08, 'triangle', .1, 0, 1000); },
+  lift() { tone(330, .12, 'sine', .05, 0, 500); },
+  tap() { tone(900 + Math.random()*400, .06, 'sine', .06, 0, 1400); },
+  boing() { tone(180, .35, 'sine', .2, 0, 520); tone(360, .25, 'triangle', .06, .02, 900); },
+};
+
+/* ---------------- Saut (barre d'espace ou bouton) ---------------- */
+function jump() {
+  audio(); S.boing();
+  for (const b of marbles) {
+    if (b.state !== 'play' || b.drag) continue;
+    b.vy = -(R*30 + Math.random()*R*12);
+    b.vx += (Math.random() - .5)*R*14;
+    particles.push({type:'ring', x:b.x, y:b.y + R*.8, vx:0, vy:0, life:1, max:.35, r:R*.5, rot:0, vr:0});
+  }
+}
+addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); if (!e.repeat) jump(); }
+});
+
+/* ---------------- Construction du circuit ---------------- */
+function layout() {
+  const oW = W, oH = H;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W*DPR; cv.height = H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0);
+  R = Math.max(14, Math.min(28, Math.min(W, H) / 30));
+  TK = R*.55; G = 1800 * R/24;
+  segs = []; bells = [];
+  const liftW = R*3.2, shaftL = W - F - liftW;
+  const gapW = R*2.9, clear = R*2.7 + TK;
+  // sol + xylophone
+  const floorEndY = H - F - TK/2 - 1, floorStartY = floorEndY - R*.4;
+  const NB = 8, bw = (shaftL - F) / NB, bs = .06, barDrop = bw*bs + R*.45;
+  const lastEnd = floorStartY - R*.3;
+  const y0 = lastEnd - (NB-1)*barDrop - bw*bs;
+  for (let i = 0; i < NB; i++) {
+    const x = F + i*bw, y = y0 + i*barDrop;
+    segs.push({kind:'bar', ax:x + 3, ay:y, bx:x + bw - 3, by:y + bw*bs, t:TK*1.1, ci:i % COLORS.length, note:NOTES[i], flash:0, last:0});
+  }
+  segs.push({kind:'floor', ax:shaftL, ay:floorStartY, bx:W - F, by:floorEndY, t:TK});
+  // rampes en zigzag
+  const top = F + 50 + R*3.6;
+  const len = shaftL - F - gapW, avail = (y0 - clear) - top;
+  let k = 1, drop = avail;
+  for (const kk of [11, 9, 7, 5, 3, 1]) {
+    const d = (avail - (kk-1)*clear) / kk;
+    if (d / len >= .03) { k = kk; drop = d; break; }
+  }
+  for (let i = 0; i < k; i++) {
+    const hy = top + i*(drop + clear), ly = hy + drop;
+    const bellNote = NOTES[NOTES.length - 1 - (i % NOTES.length)] * 1.5;
+    const ci = (i*2 + 4) % COLORS.length;
+    if (i % 2 === 0) { // descend vers la gauche
+      segs.push({kind:'ramp', ax:shaftL, ay:hy, bx:F + gapW, by:ly, t:TK, ci});
+      bells.push({x:F + R*.55, y:ly + clear*.55, r:R*.6, note:bellNote, swing:0, last:0});
+    } else {             // descend vers la droite
+      segs.push({kind:'ramp', ax:F, ay:hy, bx:shaftL - gapW, by:ly, t:TK, ci});
+      bells.push({x:shaftL - R*.55, y:ly + clear*.55, r:R*.6, note:bellNote, swing:0, last:0});
+    }
+  }
+  // paroi de l'ascenseur
+  const wallBottom = floorStartY - R*2.9 - TK/2;
+  segs.push({kind:'wall', ax:shaftL, ay:top, bx:shaftL, by:wallBottom, t:TK});
+  lift = {x0:shaftL, x1:W - F, cx:shaftL + liftW/2 + TK*.25, entryY:wallBottom, exitY:top - R*3, speed:R*14};
+  if (oW && oH && (oW !== W || oH !== H)) marbles.forEach(b => { b.x *= W/oW; b.y *= H/oH; });
+  drawBg();
+}
+
+function drawBg() {
+  bg.width = W*DPR; bg.height = H*DPR; bctx.setTransform(DPR,0,0,DPR,0,0);
+  const wg = bctx.createLinearGradient(0,0,W,H); wg.addColorStop(0,'#d99a55'); wg.addColorStop(1,'#a8692c');
+  bctx.fillStyle = wg; bctx.fillRect(0,0,W,H);
+  const rr = 22;
+  bctx.save(); roundRect(bctx, F, F, W-F*2, H-F*2, rr); bctx.clip();
+  const g = bctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0,'#d9f1ff'); g.addColorStop(1,'#fff6e0');
+  bctx.fillStyle = g; bctx.fillRect(0,0,W,H);
+  // nuages
+  bctx.fillStyle = 'rgba(255,255,255,.8)';
+  for (const [cx, cy, s] of [[.18,.2,1],[.55,.13,.8],[.38,.42,.7],[.75,.35,1.1],[.15,.6,.8]]) {
+    const x = cx*W, y = cy*H, r = R*1.6*s;
+    bctx.beginPath(); bctx.arc(x, y, r, 0, 7); bctx.arc(x + r, y + r*.2, r*.8, 0, 7); bctx.arc(x - r, y + r*.25, r*.7, 0, 7); bctx.arc(x + r*.3, y - r*.5, r*.75, 0, 7); bctx.fill();
+  }
+  // tube de l'ascenseur
+  const lx = lift.x0 + TK/2, lw = lift.x1 - lx;
+  const tg = bctx.createLinearGradient(lx, 0, lift.x1, 0);
+  tg.addColorStop(0,'rgba(180,220,255,.55)'); tg.addColorStop(.3,'rgba(255,255,255,.7)'); tg.addColorStop(1,'rgba(150,200,240,.55)');
+  bctx.fillStyle = tg; bctx.fillRect(lx, F, lw, H - F*2);
+  bctx.restore();
+  bctx.lineWidth = 4; bctx.strokeStyle = 'rgba(90,50,10,.35)';
+  roundRect(bctx, F, F, W-F*2, H-F*2, rr); bctx.stroke();
+}
+function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+
+/* ---------------- Billes ---------------- */
+function makeMarble(x, y, vx=0, vy=0) {
+  const b = {id:nextId++, ci:Math.random()*COLORS.length|0, x, y, vx, vy, a:Math.random()*6.28, s:0, born:0, drag:null, state:'play', ly:0};
+  marbles.push(b); S.pop(); return b;
+}
+function reset() {
+  marbles = []; particles = []; drags.clear();
+  spawnQueue = START; spawnT = 0;
+}
+
+/* ---------------- Physique ---------------- */
+function collideSeg(b, s) {
+  const abx = s.bx - s.ax, aby = s.by - s.ay, L2 = abx*abx + aby*aby;
+  let t = ((b.x - s.ax)*abx + (b.y - s.ay)*aby) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const px = s.ax + abx*t, py = s.ay + aby*t;
+  const dx = b.x - px, dy = b.y - py, rr = R + s.t/2, d2 = dx*dx + dy*dy;
+  if (d2 >= rr*rr) return false;
+  const d = Math.sqrt(d2) || .001, nx = dx/d, ny = dy/d;
+  b.x = px + nx*rr; b.y = py + ny*rr;
+  const vn = b.vx*nx + b.vy*ny;
+  if (vn < 0) {
+    if (s.kind === 'bar') {
+      if (-vn > 60 && T - s.last > .09) { s.last = T; s.flash = 1; S.xylo(s.note, Math.min(1, -vn/500)); }
+    } else S.wood(-vn);
+    const e = s.kind === 'bar' ? .35 : .2;
+    b.vx -= (1+e)*vn*nx; b.vy -= (1+e)*vn*ny;
+  }
+  return true;
+}
+function step(dt) {
+  const minX = F + R, maxX = W - F - R, minY = F + R, maxY = H - F - R;
+  for (const b of marbles) {
+    if (b.state === 'lift') continue;
+    if (b.drag) {
+      const k = Math.min(1, dt*35);
+      const nx = b.x + (b.drag.x - b.x)*k, ny = b.y + (b.drag.y - b.y)*k;
+      b.vx = (nx - b.x)/dt; b.vy = (ny - b.y)/dt; b.x = nx; b.y = ny;
+    } else {
+      b.vy += G*dt;
+      b.x += b.vx*dt; b.y += b.vy*dt;
+      let touch = false;
+      for (const s of segs) if (collideSeg(b, s)) touch = true;
+      const damp = Math.pow(touch ? .85 : .97, dt); b.vx *= damp; b.vy *= damp;
+      // sonnettes (on passe à travers, ça sonne)
+      for (const bl of bells) {
+        if (Math.hypot(b.x - bl.x, b.y - bl.y) < bl.r + R*.7 && T - bl.last > .3) {
+          bl.last = T; bl.swing = 1; S.bell(bl.note);
+          sparkle(bl.x, bl.y, 5);
+        }
+      }
+      // entrée de l'ascenseur
+      if (b.x > lift.x0 + R*.3 && b.y > lift.entryY && b.s >= 1) {
+        const busy = marbles.some(o => o.state === 'lift' && o.y > b.y - R*2.5);
+        if (!busy) { b.state = 'lift'; b.vx = b.vy = 0; S.lift(); }
+      }
+    }
+    b.a += b.vx * dt / R;
+    if (b.x < minX) { b.x = minX; if (b.vx < 0) { S.wood(-b.vx); b.vx = -b.vx*.5; } }
+    if (b.x > maxX) { b.x = maxX; if (b.vx > 0) { S.wood(b.vx); b.vx = -b.vx*.5; } }
+    if (b.y < minY) { b.y = minY; if (b.vy < 0) { b.vy = -b.vy*.5; } }
+    if (b.y > maxY) { b.y = maxY; if (b.vy > 0) { S.wood(b.vy); b.vy = -b.vy*.3; } }
+  }
+  // collisions entre billes
+  for (let i = 0; i < marbles.length; i++) {
+    const a = marbles[i]; if (a.state !== 'play') continue;
+    for (let j = i+1; j < marbles.length; j++) {
+      const b = marbles[j]; if (b.state !== 'play') continue;
+      let dx = b.x - a.x, dy = b.y - a.y, d2 = dx*dx + dy*dy, min = R*2;
+      if (d2 >= min*min || (a.drag && b.drag)) continue;
+      let d = Math.sqrt(d2); if (d < .01) { dx = 1; dy = 0; d = 1; }
+      const nx = dx/d, ny = dy/d, ov = min - d;
+      const wa = a.drag ? 0 : (b.drag ? 1 : .5), wb = b.drag ? 0 : (a.drag ? 1 : .5);
+      a.x -= nx*ov*wa; a.y -= ny*ov*wa; b.x += nx*ov*wb; b.y += ny*ov*wb;
+      const rv = (b.vx - a.vx)*nx + (b.vy - a.vy)*ny;
+      if (rv < 0) {
+        const e = .7;
+        if (a.drag) { b.vx -= (1+e)*rv*nx; b.vy -= (1+e)*rv*ny; }
+        else if (b.drag) { a.vx += (1+e)*rv*nx; a.vy += (1+e)*rv*ny; }
+        else { const imp = (1+e)*rv/2; a.vx += imp*nx; a.vy += imp*ny; b.vx -= imp*nx; b.vy -= imp*ny; }
+        S.click(-rv);
+      }
+    }
+  }
+}
+
+function update(dt) {
+  T += dt;
+  // distributeur en haut de l'ascenseur
+  if (spawnQueue > 0) {
+    spawnT -= dt;
+    const free = !marbles.some(o => o.state === 'play' && Math.hypot(o.x - lift.cx, o.y - lift.exitY) < R*2.4);
+    if (spawnT <= 0 && free) {
+      spawnT = .45; spawnQueue--;
+      if (marbles.length < MAXB) makeMarble(lift.cx, lift.exitY, -R*18, -R*2);
+    }
+  }
+  for (const b of marbles) {
+    if (b.s < 1) { b.born += dt; b.s = Math.min(1, easeBack(Math.min(1, b.born/.3))); if (b.born >= .3) b.s = 1; }
+    if (b.state === 'lift') {
+      b.x += (lift.cx - b.x)*Math.min(1, dt*10);
+      b.y -= lift.speed*dt; b.a += dt*2;
+      if (b.y < lift.exitY) { b.y = lift.exitY; b.state = 'play'; b.vx = -R*18; b.vy = -R*2; S.pop(); }
+    }
+  }
+  for (const s of segs) if (s.flash) s.flash = Math.max(0, s.flash - dt*3);
+  for (const bl of bells) bl.swing = Math.max(0, bl.swing - dt*1.2);
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt / p.max; if (p.life <= 0) { particles.splice(i, 1); continue; }
+    p.x += p.vx*dt; p.y += p.vy*dt; p.rot += p.vr*dt;
+    if (p.type === 'star') { p.vy += 500*dt; }
+    else if (p.type === 'ring') { p.r += 160*dt; }
+  }
+}
+const easeBack = p => { const c = 1.9; return 1 + (c+1)*Math.pow(p-1,3) + c*Math.pow(p-1,2); };
+function sparkle(x, y, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random()*Math.PI*2, v = 80 + Math.random()*160;
+    particles.push({type:'star', x, y, vx:Math.cos(a)*v, vy:Math.sin(a)*v - 80, life:1, max:.6, col:'#ffd60a', r:4 + Math.random()*4, rot:Math.random()*6, vr:(Math.random()-.5)*10});
+  }
+}
+
+/* ---------------- Dessin ---------------- */
+function render() {
+  ctx.drawImage(bg, 0, 0, W, H);
+  drawLift();
+  for (const b of marbles) if (b.state === 'lift') drawMarble(b, b.s);
+  for (const s of segs) drawSeg(s);
+  for (const bl of bells) drawBell(bl);
+  for (const b of marbles) if (b.state === 'play' && !b.drag) drawMarble(b, b.s);
+  for (const b of marbles) if (b.drag) drawMarble(b, b.s*1.12, true);
+  for (const p of particles) drawParticle(p);
+}
+function drawLift() {
+  const x0 = lift.x0 + TK/2, x1 = lift.x1, cx = (x0 + x1)/2;
+  // courroie avec godets qui montent
+  ctx.strokeStyle = 'rgba(120,80,40,.35)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x0 + 5, F); ctx.lineTo(x0 + 5, H - F); ctx.moveTo(x1 - 5, F); ctx.lineTo(x1 - 5, H - F); ctx.stroke();
+  const gap = R*2.6, off = (T*lift.speed) % gap;
+  ctx.strokeStyle = 'rgba(255,140,60,.55)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  for (let y = H - F + gap - off; y > F; y -= gap) {
+    ctx.beginPath(); ctx.arc(cx, y - R*1.05, R*1.1, Math.PI*.15, Math.PI*.85); ctx.stroke();
+  }
+  // flèche vers le haut
+  ctx.fillStyle = 'rgba(255,140,60,.8)';
+  const ay = lift.exitY + R*2.5 + Math.sin(T*4)*4;
+  ctx.beginPath(); ctx.moveTo(cx, ay - R*.7); ctx.lineTo(cx + R*.6, ay); ctx.lineTo(cx - R*.6, ay); ctx.closePath(); ctx.fill();
+}
+function drawSeg(s) {
+  ctx.lineCap = 'round';
+  if (s.kind === 'bar') {
+    const col = COLORS[s.ci];
+    ctx.strokeStyle = col.d; ctx.lineWidth = s.t + 4; line(s);
+    ctx.strokeStyle = col.c; ctx.lineWidth = s.t; line(s);
+    if (s.flash) { ctx.strokeStyle = `rgba(255,255,255,${s.flash*.8})`; ctx.lineWidth = s.t; line(s); }
+    ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = s.t*.22;
+    ctx.beginPath(); ctx.moveTo(s.ax + 4, s.ay - s.t*.2); ctx.lineTo(s.bx - 4, s.by - s.t*.2); ctx.stroke();
+    ctx.fillStyle = '#fff8';
+    for (const t of [.15, .85]) { ctx.beginPath(); ctx.arc(s.ax + (s.bx - s.ax)*t, s.ay + (s.by - s.ay)*t, s.t*.16, 0, 7); ctx.fill(); }
+  } else if (s.kind === 'ramp') {
+    const col = COLORS[s.ci];
+    // petits poteaux
+    ctx.strokeStyle = 'rgba(150,95,45,.5)'; ctx.lineWidth = TK*.45;
+    for (const t of [.25, .75]) { const x = s.ax + (s.bx - s.ax)*t, y = s.ay + (s.by - s.ay)*t; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + R*1.1); ctx.stroke(); }
+    ctx.strokeStyle = col.d; ctx.lineWidth = s.t + 4; line(s);
+    ctx.strokeStyle = col.c; ctx.lineWidth = s.t; line(s);
+    ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = s.t*.25;
+    ctx.beginPath(); ctx.moveTo(s.ax, s.ay - s.t*.18); ctx.lineTo(s.bx, s.by - s.t*.18); ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#8a5523'; ctx.lineWidth = s.t + 4; line(s);
+    ctx.strokeStyle = '#c98b4a'; ctx.lineWidth = s.t; line(s);
+  }
+}
+function line(s) { ctx.beginPath(); ctx.moveTo(s.ax, s.ay); ctx.lineTo(s.bx, s.by); ctx.stroke(); }
+function drawBell(bl) {
+  const r = bl.r;
+  ctx.save(); ctx.translate(bl.x, bl.y - r*1.1);
+  ctx.rotate(Math.sin(T*18) * bl.swing * .6);
+  ctx.strokeStyle = '#8a5523'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -r*.3); ctx.lineTo(0, 0); ctx.stroke();
+  const g = ctx.createLinearGradient(-r, 0, r, 0); g.addColorStop(0, '#d99a00'); g.addColorStop(.4, '#ffe066'); g.addColorStop(1, '#c78500');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(-r*.55, r*.3);
+  ctx.quadraticCurveTo(-r*.6, -r*.05, 0, -r*.05); ctx.quadraticCurveTo(r*.6, -r*.05, r*.55, r*.3);
+  ctx.quadraticCurveTo(r*.6, r*1.1, r*1.0, r*1.4); ctx.lineTo(-r*1.0, r*1.4);
+  ctx.quadraticCurveTo(-r*.6, r*1.1, -r*.55, r*.3); ctx.fill();
+  ctx.fillStyle = '#a86a00'; ctx.beginPath(); ctx.arc(Math.sin(T*18)*bl.swing*r*.3, r*1.5, r*.22, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawMarble(b, s, lifted) {
+  if (s <= .01) return;
+  const col = COLORS[b.ci], r = R*s, x = b.x, y = b.y;
+  if (lifted) { ctx.fillStyle = 'rgba(80,40,0,.18)'; ctx.beginPath(); ctx.ellipse(x + r*.5, y + r*.7, r*.95, r*.8, 0, 0, 7); ctx.fill(); }
+  const g = ctx.createRadialGradient(x - r*.35, y - r*.4, r*.1, x, y, r);
+  g.addColorStop(0, col.l); g.addColorStop(.5, col.c); g.addColorStop(1, col.d);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r*.96, 0, 7); ctx.clip();
+  ctx.translate(x, y); ctx.rotate(b.a);
+  ctx.fillStyle = 'rgba(255,255,255,.45)';
+  ctx.beginPath(); ctx.moveTo(-r, -r*.15);
+  ctx.bezierCurveTo(-r*.4, -r*.55, r*.4, r*.25, r, -r*.1);
+  ctx.bezierCurveTo(r*.4, r*.45, -r*.4, -r*.2, -r, r*.15); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,.12)';
+  ctx.beginPath(); ctx.moveTo(-r*.2, -r);
+  ctx.bezierCurveTo(-r*.5, -r*.3, r*.5, r*.3, r*.2, r);
+  ctx.bezierCurveTo(r*.3, r*.3, -r*.3, -r*.3, -r*.2, -r); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  ctx.beginPath(); ctx.ellipse(x - r*.38, y - r*.42, r*.26, r*.15, -.7, 0, 7); ctx.fill();
+}
+function star(c, r) {
+  c.beginPath();
+  for (let i = 0; i < 10; i++) { const a = i*Math.PI/5 - Math.PI/2, rr = i%2 ? r*.45 : r; c.lineTo(Math.cos(a)*rr, Math.sin(a)*rr); }
+  c.closePath();
+}
+function drawParticle(p) {
+  ctx.save(); ctx.globalAlpha = Math.min(1, p.life*2); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+  if (p.type === 'star') { ctx.fillStyle = p.col; star(ctx, p.r); ctx.fill(); }
+  else { ctx.strokeStyle = 'rgba(255,183,3,.8)'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, p.r, 0, 7); ctx.stroke(); }
+  ctx.restore();
+}
+
+/* ---------------- Doigts / souris ---------------- */
+function distSeg(x, y, s) {
+  const abx = s.bx - s.ax, aby = s.by - s.ay;
+  let t = ((x - s.ax)*abx + (y - s.ay)*aby) / (abx*abx + aby*aby); t = Math.max(0, Math.min(1, t));
+  return Math.hypot(x - s.ax - abx*t, y - s.ay - aby*t);
+}
+function grab(e) {
+  audio();
+  const x = e.clientX, y = e.clientY;
+  let best = null, bd = Math.max(R*2.2, 30);
+  for (const b of marbles) {
+    if (b.drag) continue;
+    const d = Math.hypot(b.x - x, b.y - y);
+    if (d < bd) { bd = d; best = b; }
+  }
+  if (best) {
+    best.state = 'play';
+    best.drag = {id:e.pointerId, x, y, hist:[{x, y, t:performance.now()}]};
+    best.vx = best.vy = 0;
+    drags.set(e.pointerId, best);
+    marbles.splice(marbles.indexOf(best), 1); marbles.push(best);
+    try { cv.setPointerCapture(e.pointerId); } catch(_) {}
+    S.pick(); return;
+  }
+  // taper sur une sonnette ou une lame du xylophone = jouer la note
+  for (const bl of bells) if (Math.hypot(bl.x - x, bl.y - y) < bl.r*2) { bl.swing = 1; bl.last = T; S.bell(bl.note); sparkle(bl.x, bl.y, 5); return; }
+  for (const s of segs) if (s.kind === 'bar' && distSeg(x, y, s) < s.t + 8) { s.flash = 1; S.xylo(s.note); return; }
+  // ailleurs : une nouvelle bille apparaît sous le doigt
+  const onTrack = segs.some(s => distSeg(x, y, s) < R + s.t/2);
+  if (marbles.length < MAXB && !onTrack && x > F + R && x < W - F - R && y > F + R && y < H - F - R) {
+    makeMarble(x, y);
+  } else {
+    particles.push({type:'ring', x, y, vx:0, vy:0, life:1, max:.4, r:8, rot:0, vr:0}); S.tap();
+  }
+}
+function move(e) {
+  const b = drags.get(e.pointerId); if (!b || !b.drag) return;
+  b.drag.x = e.clientX; b.drag.y = e.clientY;
+  const now = performance.now();
+  b.drag.hist.push({x:b.drag.x, y:b.drag.y, t:now});
+  while (b.drag.hist.length > 2 && now - b.drag.hist[0].t > 100) b.drag.hist.shift();
+}
+function release(e) {
+  const b = drags.get(e.pointerId); if (!b) return;
+  drags.delete(e.pointerId);
+  if (!b.drag) return;
+  const h = b.drag.hist, now = performance.now(), first = h[0], last = h[h.length-1];
+  const dt = (last.t - first.t) / 1000;
+  if (dt > .005 && now - last.t < 80) {
+    let vx = (last.x - first.x)/dt, vy = (last.y - first.y)/dt;
+    const sp = Math.hypot(vx, vy), max = 2400;
+    if (sp > max) { vx *= max/sp; vy *= max/sp; }
+    b.vx = vx; b.vy = vy;
+  } else { b.vx = b.vy = 0; }
+  b.drag = null;
+}
+cv.addEventListener('pointerdown', grab);
+cv.addEventListener('pointermove', move);
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+cv.addEventListener('lostpointercapture', release);
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+/* ---------------- Boutons ---------------- */
+const on = (id, fn) => document.getElementById(id).addEventListener('click', e => { audio(); fn(); e.currentTarget.blur(); });
+const updateHud = () => { document.getElementById('bSound').textContent = muted ? '🔇' : '🔊'; };
+on('bAdd', () => { spawnQueue = Math.min(spawnQueue + 4, MAXB - marbles.length); S.pick(); });
+on('bNew', () => { S.pick(); reset(); });
+on('bSound', () => { muted = !muted; try { localStorage.setItem('billes_muted', muted ? '1' : '0'); } catch(e) {} updateHud(); S.pick(); });
+const root = document.documentElement, fullBtn = document.getElementById('bFull');
+if (!(root.requestFullscreen || root.webkitRequestFullscreen)) fullBtn.style.display = 'none';
+on('bFull', () => {
+  if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+});
+addEventListener('resize', layout);
+document.getElementById('bJump').addEventListener('click', e => { jump(); e.currentTarget.blur(); });
+
+/* ---------------- Boucle ---------------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last)/1000); last = now;
+  const sub = 8; for (let i = 0; i < sub; i++) step(dt/sub);
+  update(dt); render();
+  requestAnimationFrame(frame);
+}
+function start() {
+  if (innerWidth < 50 || innerHeight < 50) return requestAnimationFrame(start);
+  layout(); reset(); updateHud(); last = performance.now(); requestAnimationFrame(frame);
+}
+start();
+window.__circuit = { get marbles() { return marbles; }, get segs() { return segs; }, get lift() { return lift; } };
+})();
+</script>
+</body>
+</html>

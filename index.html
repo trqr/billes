@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#c98b4a">
+<title>Les Billes</title>
+<style>
+  html,body{margin:0;min-height:100%;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:"Comic Sans MS","Chalkboard SE","Segoe UI Rounded","Segoe UI",system-ui,sans-serif}
+  body{background:#c98b4a;padding:14px;box-sizing:border-box;min-height:100vh;display:flex}
+  main{flex:1;border-radius:22px;border:4px solid rgba(90,50,10,.35);
+    background:radial-gradient(circle,#ffd6e0 9px,transparent 10px) 0 0/70px 70px,
+               radial-gradient(circle,#d6ecff 9px,transparent 10px) 35px 35px/70px 70px,
+               radial-gradient(ellipse at 50% 40%,#fffaf0,#ffe7c2);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4vh;padding:24px 16px;box-sizing:border-box}
+  h1{margin:0;font-size:clamp(40px,9vw,84px);color:#fff;-webkit-text-stroke:3px #e85d04;
+    text-shadow:0 5px 0 #e85d04,0 0 20px rgba(0,0,0,.15);letter-spacing:2px;text-align:center}
+  .games{display:flex;flex-wrap:wrap;gap:clamp(14px,3vw,32px);justify-content:center}
+  a.card{width:clamp(150px,26vw,250px);aspect-ratio:1;border-radius:36px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:6px;text-decoration:none;color:#fff;font-weight:bold;
+    font-size:clamp(18px,2.6vw,26px);box-shadow:0 8px 0 rgba(0,0,0,.2);transition:transform .15s}
+  a.card:active{transform:translateY(6px) scale(.97);box-shadow:0 2px 0 rgba(0,0,0,.2)}
+  a.card .ico{font-size:clamp(64px,11vw,120px);line-height:1;animation:bob 2.4s ease-in-out infinite}
+  a.card:nth-child(2) .ico{animation-delay:.4s} a.card:nth-child(3) .ico{animation-delay:.8s} a.card:nth-child(4) .ico{animation-delay:1.2s}
+  .c1{background:linear-gradient(160deg,#5ee08a,#1fa851)}
+  .c2{background:linear-gradient(160deg,#6aa8ff,#2a6be0)}
+  .c3{background:linear-gradient(160deg,#ffb15c,#f06a1c)}
+  .c4{background:linear-gradient(160deg,#c48bff,#7b3ff0)}
+  @keyframes bob{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-10px) rotate(4deg)}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Les Billes</h1>
+  <div class="games">
+    <a class="card c1" href="monstres.html"><span class="ico">🐸</span>Les monstres</a>
+    <a class="card c2" href="circuit.html"><span class="ico">🎢</span>Le circuit</a>
+    <a class="card c3" href="saut.html"><span class="ico">🚩</span>L'aventure</a>
+    <a class="card c4" href="3d/"><span class="ico">🌈</span>L'aventure 3D</a>
+  </div>
+</main>
+</body>
+</html>
